@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DompetKu</title>
+<meta name="theme-color" content="#14102b">
+<meta name="description" content="DompetKu - atur gaji bulanan dengan mudah">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DompetKu">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+html,body{background:#14102b;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+body{padding-top:env(safe-area-inset-top)}
+.card{background:rgba(255,255,255,.07);border-radius:1.5rem}
+.hero{background:linear-gradient(135deg,#7c3aed,#ff6ec7);box-shadow:0 12px 30px -10px #ff6ec788}
+.grad{background:linear-gradient(90deg,#ff6ec7,#ffe66d);-webkit-background-clip:text;background-clip:text;color:transparent}
+.inp{width:100%;background:rgba(255,255,255,.08);border:2px solid transparent;border-radius:1rem;padding:.8rem 1rem;color:#fff;outline:none}
+.inp:focus{border-color:#ff6ec7}
+.inp option{color:#000}
+.btn{background:linear-gradient(90deg,#8b5cf6,#ff6ec7);border-radius:1rem;padding:.85rem 1rem;font-weight:800;width:100%}
+.key{height:3.6rem;border-radius:1.2rem;background:rgba(255,255,255,.08);font-size:1.4rem;font-weight:700}
+.key:active{background:#ff6ec7}
+.nav{background:rgba(30,24,64,.95);backdrop-filter:blur(12px);padding-bottom:env(safe-area-inset-bottom)}
+.sheet{animation:up .22s ease-out}
+@keyframes up{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.sheet{animation:none}}
+button:focus-visible,input:focus-visible{outline:2px solid #ffe66d}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="modal"></div>
+<div id="toast" class="fixed left-1/2 -translate-x-1/2 bottom-28 z-50 bg-white text-[#14102b] font-bold text-sm px-4 py-2 rounded-full hidden"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const rp = n => (n < 0 ? '-' : '') + 'Rp ' + Math.round(Math.abs(n)).toLocaleString('id-ID');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const L = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const S = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const fd = d => d.toLocaleDateString('id-ID', {day:'numeric', month:'short'});
+const CATS = {need:['Kebutuhan Pokok','🏠','#8b5cf6'], save:['Tabungan/Investasi','💎','#5eead4'], family:['Orang Tua/Keluarga','🫶','#ff6ec7'], fun:['Hiburan/Jajan','🎮','#ffe66d']};
+const DEF = () => ({salary:0, day:1, split:{need:50, save:20, family:15, fun:15}, tx:[], goals:[]});
+let user = L('dk_user'), D = L('dk_data') || DEF(), tab = 'home', chart = null, txType = 'out';
+let A = {step: user ? 'login' : 'reg', pin:'', first:'', name:'', err:''};
+const save = () => S('dk_data', D);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+async function hash(p) {
+  try {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('dk' + p));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return btoa('dk' + p); }
+}
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.remove('hidden'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.add('hidden'), 2200); }
+function modal(h) { $('#modal').innerHTML = `<div class="fixed inset-0 z-40 bg-black/60 flex items-end justify-center" onclick="if(event.target===this)closeModal()"><div class="sheet w-full max-w-md bg-[#201a45] rounded-t-3xl p-5 pb-8 max-h-[90vh] overflow-y-auto">${h}</div></div>`; }
+function closeModal() { $('#modal').innerHTML = ''; }
+
+/* ---------- Auth ---------- */
+function auth() {
+  const t = A.step, dots = [...Array(6)].map((_, i) => `<span class="w-4 h-4 rounded-full ${i < A.pin.length ? 'bg-[#ff6ec7]' : 'bg-white/20'}"></span>`).join('');
+  const title = t === 'login' ? `Halo lagi, ${esc(user.n)}!` : t === 'reg' ? 'Bikin dompetmu' : 'Ulangi PIN-mu';
+  const sub = t === 'login' ? 'Masukkan PIN 6 digit' : t === 'reg' ? 'Isi nama, lalu buat PIN 6 digit' : 'Masukkan PIN yang sama sekali lagi';
+  $('#app').innerHTML = `<div class="min-h-screen max-w-sm mx-auto px-6 py-8 flex flex-col justify-center">
+    <img src="icon-192.png" class="w-20 h-20 rounded-3xl mx-auto mb-4" alt="">
+    <h1 class="text-3xl font-extrabold text-center">Dompet<span class="grad">Ku</span></h1>
+    <p class="text-center text-white/60 mt-1 font-semibold">${title}</p>
+    <p class="text-center text-white/40 text-sm mb-4">${sub}</p>
+    ${t === 'reg' ? `<input class="inp mb-4" id="nm" placeholder="Namamu" value="${esc(A.name)}" oninput="A.name=this.value" maxlength="24">` : ''}
+    <div class="flex justify-center gap-3 mb-2">${dots}</div>
+    <p class="text-center text-sm text-[#ffe66d] h-5 mb-2">${A.err}</p>
+    <div class="grid grid-cols-3 gap-3">${[1,2,3,4,5,6,7,8,9].map(n => `<button class="key" onclick="key('${n}')">${n}</button>`).join('')}<span></span><button class="key" onclick="key('0')">0</button><button class="key" onclick="key('del')" aria-label="Hapus">⌫</button></div>
+    ${t === 'login' ? `<button class="mt-5 text-xs text-white/40 text-center w-full" onclick="resetAll()">Lupa PIN? Hapus semua data</button>` : ''}
+  </div>`;
+}
+async function key(k) {
+  if (k === 'del') A.pin = A.pin.slice(0, -1); else if (A.pin.length < 6) A.pin += k;
+  A.err = '';
+  if (A.pin.length < 6) return auth();
+  const p = A.pin; A.pin = '';
+  if (A.step === 'login') {
+    if (await hash(p) === user.h) return app();
+    A.err = 'PIN salah, coba lagi';
+  } else if (A.step === 'reg') {
+    if (!A.name.trim()) A.err = 'Isi namamu dulu ya'; else { A.first = p; A.step = 'reg2'; }
+  } else if (p === A.first) {
+    user = {n: A.name.trim(), h: await hash(p)}; S('dk_user', user); save(); return app();
+  } else { A.step = 'reg'; A.err = 'PIN tidak sama, ulangi dari awal'; }
+  auth();
+}
+function resetAll() {
+  if (!confirm('Semua data dan akun di perangkat ini akan dihapus permanen. Lanjut?')) return;
+  localStorage.removeItem('dk_user'); localStorage.removeItem('dk_data');
+  user = null; D = DEF(); A = {step:'reg', pin:'', first:'', name:'', err:''}; auth();
+}
+function logout() { A = {step:'login', pin:'', first:'', name:'', err:''}; tab = 'home'; auth(); }
+
+/* ---------- Hitung ---------- */
+function period() {
+  const n = new Date(), d = Math.min(Math.max(+D.day || 1, 1), 28);
+  let s = new Date(n.getFullYear(), n.getMonth(), d);
+  if (n < s) s = new Date(n.getFullYear(), n.getMonth() - 1, d);
+  return [s, new Date(s.getFullYear(), s.getMonth() + 1, d)];
+}
+function stats() {
+  const [s, e] = period(), t = D.tx.filter(x => x.ts >= s && x.ts < e);
+  const sp = {need:0, save:0, family:0, fun:0};
+  t.filter(x => x.type === 'out').forEach(x => sp[x.cat] += x.amt);
+  const inc = t.filter(x => x.type === 'in').reduce((a, x) => a + x.amt, 0);
+  return {s, e, t, inc, sp, out: Object.values(sp).reduce((a, b) => a + b, 0)};
+}
+
+/* ---------- Tampilan ---------- */
+const views = {
+  home() {
+    const x = stats(), sal = +D.salary || 0;
+    const bars = Object.keys(CATS).map(k => {
+      const bud = sal * D.split[k] / 100, pc = bud ? x.sp[k] / bud * 100 : 0;
+      const col = pc > 100 ? '#ef4444' : pc > 80 ? '#fb923c' : CATS[k][2];
+      return `<div class="mb-4"><div class="flex justify-between text-sm font-bold"><span>${CATS[k][1]} ${CATS[k][0]} <span class="text-white/40 font-normal">${D.split[k]}%</span></span><span style="color:${col}">${Math.round(pc)}%</span></div>
+      <div class="h-3 rounded-full bg-white/10 my-1.5 overflow-hidden"><div class="h-full rounded-full" style="width:${Math.min(pc, 100)}%;background:${col}"></div></div>
+      <p class="text-xs text-white/50">${rp(x.sp[k])} dari ${rp(bud)} · sisa ${rp(bud - x.sp[k])}</p></div>`;
+    }).join('');
+    const legend = Object.keys(CATS).map(k => `<div class="flex items-center gap-2 text-xs"><span class="w-3 h-3 rounded-full" style="background:${CATS[k][2]}"></span>${CATS[k][0]}<b class="ml-auto">${rp(x.sp[k])}</b></div>`).join('');
+    return `<div class="flex justify-between items-center mb-5"><div><p class="text-sm text-white/60">Halo, ${esc(user.n)} 👋</p><h1 class="text-2xl font-extrabold">Dompet<span class="grad">Ku</span></h1></div>
+      <p class="text-xs text-white/50 text-right">Periode gaji<br><b class="text-white/80">${fd(x.s)} – ${fd(new Date(x.e - 864e5))}</b></p></div>
+    <div class="hero p-5 rounded-3xl mb-4"><p class="text-sm opacity-80">Sisa saldo periode ini</p><p class="text-4xl font-extrabold my-1">${rp(x.inc - x.out)}</p>
+      <div class="flex gap-4 text-xs mt-2 font-semibold"><span>⬇ Masuk ${rp(x.inc)}</span><span>⬆ Keluar ${rp(x.out)}</span></div>
+      ${!sal ? `<button onclick="go('set')" class="mt-3 bg-white/25 rounded-full px-4 py-2 text-sm font-bold">Atur gaji dulu</button>` : !x.t.some(t => t.type === 'in') ? `<button onclick="addSalary()" class="mt-3 bg-white/25 rounded-full px-4 py-2 text-sm font-bold">+ Catat gaji ${rp(sal)}</button>` : ''}</div>
+    <div class="card p-5 mb-4"><h2 class="font-extrabold mb-3">Anggaran</h2>${sal ? bars : '<p class="text-sm text-white/50">Isi gaji bulananmu di tab Atur supaya anggaran terbagi otomatis.</p>'}</div>
+    <div class="card p-5"><h2 class="font-extrabold mb-3">Pengeluaran per pos</h2><div class="relative h-48 mb-4"><canvas id="ch"></canvas><div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none"><span class="text-xs text-white/50">Total keluar</span><b>${rp(x.out)}</b></div></div><div class="space-y-2">${legend}</div></div>`;
+  },
+  hist() {
+    const l = [...D.tx].sort((a, b) => b.ts - a.ts);
+    return `<h1 class="text-2xl font-extrabold mb-4">Riwayat</h1>` + (l.length ? l.map(t => `<div class="card p-4 mb-2 flex items-center gap-3"><span class="text-2xl">${t.type === 'in' ? '💸' : CATS[t.cat][1]}</span>
+      <div class="flex-1 min-w-0"><p class="font-bold truncate">${esc(t.note || (t.type === 'in' ? 'Pemasukan' : CATS[t.cat][0]))}</p><p class="text-xs text-white/50">${fd(new Date(t.ts))}${t.type === 'out' ? ' · ' + CATS[t.cat][0] : ''}</p></div>
+      <b class="${t.type === 'in' ? 'text-[#5eead4]' : 'text-[#ff6ec7]'}">${t.type === 'in' ? '+' : '-'}${rp(t.amt)}</b><button class="text-white/30 px-1" aria-label="Hapus" onclick="delTx('${t.id}')">✕</button></div>`).join('')
+      : `<p class="text-white/50 text-center mt-16">Belum ada transaksi.<br>Tekan tombol + untuk mencatat yang pertama.</p>`);
+  },
+  goal() {
+    return `<div class="flex justify-between items-center mb-4"><h1 class="text-2xl font-extrabold">Target tabungan</h1><button class="bg-white/10 rounded-full px-4 py-2 text-sm font-bold" onclick="goalForm()">+ Target</button></div>` +
+      (D.goals.length ? D.goals.map(g => { const p = Math.min(g.saved / g.target * 100, 100); return `<div class="card p-5 mb-3"><div class="flex justify-between"><b>🎯 ${esc(g.name)}</b><button class="text-white/30" aria-label="Hapus" onclick="delGoal('${g.id}')">✕</button></div>
+      <div class="h-3 rounded-full bg-white/10 my-2 overflow-hidden"><div class="h-full rounded-full" style="width:${p}%;background:linear-gradient(90deg,#5eead4,#ffe66d)"></div></div>
+      <div class="flex justify-between text-xs text-white/60"><span>${rp(g.saved)} / ${rp(g.target)}</span><span>${Math.round(p)}%</span></div>
+      <button class="mt-3 bg-white/10 rounded-xl px-4 py-2 text-sm font-bold" onclick="depForm('${g.id}')">+ Setor</button></div>`; }).join('')
+      : `<p class="text-white/50 text-center mt-16">Belum ada target.<br>Buat target pertamamu: liburan, laptop, dana darurat.</p>`);
+  },
+  set() {
+    const sp = D.split, f = k => `<label class="flex items-center gap-3 mb-2"><span class="flex-1 text-sm">${CATS[k][1]} ${CATS[k][0]}</span><input type="number" inputmode="numeric" min="0" max="100" class="inp !w-24 text-right" id="sp_${k}" value="${sp[k]}" oninput="sumSplit()"><span>%</span></label>`;
+    return `<h1 class="text-2xl font-extrabold mb-4">Atur</h1>
+    <div class="card p-5 mb-4"><h2 class="font-extrabold mb-3">Gaji bulanan</h2>
+      <label class="text-xs text-white/50">Jumlah gaji (Rp)</label><input id="sal" type="number" inputmode="numeric" class="inp mb-3" value="${D.salary || ''}" placeholder="contoh: 5000000">
+      <label class="text-xs text-white/50">Tanggal gajian (1–28)</label><input id="day" type="number" inputmode="numeric" min="1" max="28" class="inp mb-4" value="${D.day}">
+      <h2 class="font-extrabold mb-2">Pembagian anggaran</h2>${Object.keys(CATS).map(f).join('')}
+      <p class="text-sm mb-3">Total: <b id="tot"></b></p><button class="btn" onclick="saveSet()">Simpan pengaturan</button></div>
+    <div class="card p-5 mb-4"><h2 class="font-extrabold mb-3">Data</h2><div class="grid grid-cols-2 gap-3"><button class="bg-white/10 rounded-xl py-3 font-bold text-sm" onclick="exp()">⬇ Ekspor JSON</button><label class="bg-white/10 rounded-xl py-3 font-bold text-sm text-center cursor-pointer">⬆ Impor JSON<input type="file" accept="application/json,.json" class="hidden" onchange="imp(this)"></label></div></div>
+    <button class="bg-white/10 rounded-xl py-3 font-bold w-full mb-3" onclick="logout()">Kunci aplikasi</button>
+    <button class="text-xs text-white/40 w-full" onclick="resetAll()">Hapus akun & semua data</button>`;
+  }
+};
+function app() {
+  $('#app').innerHTML = `<main class="px-4 pt-6 pb-32 max-w-md mx-auto">${views[tab]()}</main>
+  <nav class="nav fixed bottom-0 inset-x-0 z-30"><div class="max-w-md mx-auto grid grid-cols-5 items-center text-[11px] font-bold py-2">
+    ${nb('home', '🏠', 'Beranda')}${nb('hist', '🧾', 'Riwayat')}
+    <button onclick="txForm()" aria-label="Catat transaksi" class="mx-auto -mt-7 w-14 h-14 rounded-full text-3xl hero">+</button>
+    ${nb('goal', '🎯', 'Target')}${nb('set', '⚙️', 'Atur')}</div></nav>`;
+  if (tab === 'home') draw();
+  if (tab === 'set') sumSplit();
+}
+const nb = (t, i, l) => `<button onclick="go('${t}')" class="flex flex-col items-center ${tab === t ? 'text-[#ff6ec7]' : 'text-white/50'}"><span class="text-xl">${i}</span>${l}</button>`;
+function go(t) { tab = t; app(); scrollTo(0, 0); }
+function draw() {
+  if (chart) { chart.destroy(); chart = null; }
+  const c = $('#ch'); if (!c || typeof Chart === 'undefined') return;
+  const x = stats(), k = Object.keys(CATS), has = x.out > 0;
+  chart = new Chart(c, {type:'doughnut', data:{labels:k.map(i => CATS[i][0]), datasets:[{data: has ? k.map(i => x.sp[i]) : [1], backgroundColor: has ? k.map(i => CATS[i][2]) : ['rgba(255,255,255,.1)'], borderWidth:0}]},
+    options:{cutout:'72%', maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:{enabled:has, callbacks:{label:q => ' ' + rp(q.raw)}}}}});
+}
+
+/* ---------- Aksi ---------- */
+function addSalary() {
+  D.tx.push({id:uid(), type:'in', amt:+D.salary, cat:'', note:'Gaji bulanan', ts:Date.now()}); save(); toast('Gaji tercatat'); app();
+}
+function txForm() {
+  txType = 'out';
+  modal(`<h2 class="font-extrabold text-lg mb-3">Catat transaksi</h2>
+  <div class="grid grid-cols-2 gap-2 mb-3"><button id="tOut" class="rounded-xl py-2 font-bold" onclick="setType('out')">Pengeluaran</button><button id="tIn" class="rounded-xl py-2 font-bold" onclick="setType('in')">Pemasukan</button></div>
+  <input id="amt" type="number" inputmode="numeric" class="inp mb-3" placeholder="Jumlah (Rp)">
+  <select id="cat" class="inp mb-3">${Object.keys(CATS).map(k => `<option value="${k}">${CATS[k][1]} ${CATS[k][0]}</option>`).join('')}</select>
+  <input id="note" class="inp mb-3" placeholder="Catatan (opsional)" maxlength="60">
+  <input id="dt" type="date" class="inp mb-4" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10)}">
+  <button class="btn" onclick="saveTx()">Simpan</button>`);
+  setType('out');
+}
+function setType(t) {
+  txType = t; $('#cat').style.display = t === 'out' ? '' : 'none';
+  $('#tOut').style.background = t === 'out' ? '#ff6ec7' : 'rgba(255,255,255,.1)';
+  $('#tIn').style.background = t === 'in' ? '#5eead4' : 'rgba(255,255,255,.1)';
+  $('#tIn').style.color = t === 'in' ? '#14102b' : '#fff'; $('#tOut').style.color = t === 'out' ? '#14102b' : '#fff';
+}
+function saveTx() {
+  const amt = +$('#amt').value; if (!(amt > 0)) return toast('Isi jumlah yang valid');
+  const ts = new Date($('#dt').value + 'T12:00:00').getTime() || Date.now();
+  D.tx.push({id:uid(), type:txType, amt, cat: txType === 'out' ? $('#cat').value : '', note:$('#note').value.trim(), ts});
+  save(); closeModal(); toast('Tersimpan'); app();
+}
+function delTx(id) { if (!confirm('Hapus transaksi ini?')) return; D.tx = D.tx.filter(t => t.id !== id); save(); app(); }
+function sumSplit() { const s = Object.keys(CATS).reduce((a, k) => a + (+$('#sp_' + k).value || 0), 0), e = $('#tot'); e.textContent = s + '%'; e.style.color = s === 100 ? '#5eead4' : '#ef4444'; }
+function saveSet() {
+  const sp = {}; Object.keys(CATS).forEach(k => sp[k] = +$('#sp_' + k).value || 0);
+  const tot = Object.values(sp).reduce((a, b) => a + b, 0);
+  if (tot !== 100) return toast('Total harus 100% (sekarang ' + tot + '%)');
+  const day = +$('#day').value; if (!(day >= 1 && day <= 28)) return toast('Tanggal gajian harus 1–28');
+  D.salary = +$('#sal').value || 0; D.day = day; D.split = sp; save(); toast('Pengaturan disimpan'); go('home');
+}
+function goalForm() {
+  modal(`<h2 class="font-extrabold text-lg mb-3">Target baru</h2><input id="gn" class="inp mb-3" placeholder="Nama target (mis. Liburan Bali)" maxlength="40"><input id="gt" type="number" inputmode="numeric" class="inp mb-4" placeholder="Nominal target (Rp)"><button class="btn" onclick="saveGoal()">Buat target</button>`);
+}
+function saveGoal() {
+  const n = $('#gn').value.trim(), t = +$('#gt').value; if (!n || !(t > 0)) return toast('Lengkapi nama dan nominal');
+  D.goals.push({id:uid(), name:n, target:t, saved:0}); save(); closeModal(); app();
+}
+function depForm(id) {
+  const g = D.goals.find(x => x.id === id);
+  modal(`<h2 class="font-extrabold text-lg mb-1">Setor ke ${esc(g.name)}</h2><p class="text-xs text-white/50 mb-3">Otomatis tercatat sebagai pengeluaran pos Tabungan/Investasi.</p><input id="dp" type="number" inputmode="numeric" class="inp mb-4" placeholder="Jumlah setoran (Rp)"><button class="btn" onclick="dep('${id}')">Setor</button>`);
+}
+function dep(id) {
+  const a = +$('#dp').value; if (!(a > 0)) return toast('Isi jumlah yang valid');
+  const g = D.goals.find(x => x.id === id); g.saved += a;
+  D.tx.push({id:uid(), type:'out', amt:a, cat:'save', note:'Setor: ' + g.name, ts:Date.now()});
+  save(); closeModal(); toast('Setoran tercatat'); app();
+}
+function delGoal(id) { if (!confirm('Hapus target ini?')) return; D.goals = D.goals.filter(g => g.id !== id); save(); app(); }
+function exp() {
+  const b = new Blob([JSON.stringify({app:'DompetKu', v:1, data:D}, null, 2)], {type:'application/json'}), a = document.createElement('a');
+  a.href = URL.createObjectURL(b); a.download = 'dompetku-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); toast('Data diekspor');
+}
+function imp(inp) {
+  const f = inp.files[0]; if (!f) return; const r = new FileReader();
+  r.onload = () => {
+    try {
+      const j = JSON.parse(r.result), d = j.data || j;
+      if (!Array.isArray(d.tx) || !d.split) throw 0;
+      if (!confirm('Data saat ini akan diganti dengan isi file. Lanjut?')) return;
+      D = Object.assign(DEF(), d); save(); toast('Data diimpor'); go('home');
+    } catch (e) { toast('File tidak valid'); }
+  };
+  r.readAsText(f); inp.value = '';
+}
+
+/* ---------- Mulai ---------- */
+auth();
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+</script>
+</body>
+</html>
